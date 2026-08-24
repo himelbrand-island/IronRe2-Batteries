@@ -16,13 +16,67 @@ permissions:
   checks: write
 
 jobs:
-  build-linux:
+  build-linux-x64:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
         with:
           submodules: true
+          fetch-depth: 0
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake jq libgtest-dev libbenchmark-dev
+
+      - name: Run Build Script
+        run: ./build.sh Build
+
+      - name: Upload Native Library
+        uses: actions/upload-artifact@v7
+        with:
+          name: cre2-linux-x64
+          path: bin/cre2/linux-x64/libcre2.so
+          if-no-files-found: error
+
+  build-linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake jq libgtest-dev libbenchmark-dev
+
+      - name: Run Build Script
+        run: ./build.sh Build
+
+      - name: Upload Native Library
+        uses: actions/upload-artifact@v7
+        with:
+          name: cre2-linux-arm64
+          path: bin/cre2/linux-arm64/libcre2.so
+          if-no-files-found: error
+
+  # Packs a single IronRe2-Batteries.Linux package carrying both Linux RIDs, so
+  # the native libraries built by the two jobs above have to be collected first.
+  pack-linux:
+    runs-on: ubuntu-22.04
+    needs:
+      - build-linux-x64
+      - build-linux-arm64
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          # The submodules are only needed to build the native libraries, which
+          # is already done. The full history is needed by GitVersion.
           fetch-depth: 0
 
       - name: Setup .NET
@@ -33,10 +87,22 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake jq libgtest-dev libbenchmark-dev
+          sudo apt-get install -y jq
 
-      - name: Run Build Script
-        run: ./build.sh
+      - name: Download linux-x64 Native Library
+        uses: actions/download-artifact@v8
+        with:
+          name: cre2-linux-x64
+          path: bin/cre2/linux-x64/
+
+      - name: Download linux-arm64 Native Library
+        uses: actions/download-artifact@v8
+        with:
+          name: cre2-linux-arm64
+          path: bin/cre2/linux-arm64/
+
+      - name: Run Pack Script
+        run: ./build.sh Pack
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
