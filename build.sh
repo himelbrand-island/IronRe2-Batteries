@@ -8,13 +8,9 @@ OS="$(uname)"
 # ------------------------------
 
 if [[ "$OS" == "Linux" ]]; then
-  export PKG_CONFIG_PATH="/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-  export CXXFLAGS="-std=c++17 -fPIC -O3 -g -I/usr/local/include"
-  export LDFLAGS="-L/usr/local/lib"
+  # For Linux, we leave target-specific variables unset globally.
   DYLIB_EXT="so"
   DYLIB_PREFIX="lib"
-  TARGET_RID="linux-x64"
-  TARGET_ARCH=""  # Not used on Linux.
   NUM_PROC=$(nproc)
 elif [[ "$OS" == "Darwin" ]]; then
   # For Darwin, we leave target-specific variables unset globally.
@@ -28,6 +24,47 @@ fi
 
 # Company name used in packaging.
 CRISP_GROUP="Crisp Thinking Group Ltd."
+
+# ------------------------------
+# Linux-specific Configuration
+# ------------------------------
+# When building on Linux, call this function with "x64" or "arm64" to
+# set the environment variables and TARGET_RID/ARCH appropriately.
+configure_linux_env() {
+  local arch="$1"
+  if [[ "$arch" == "x64" ]]; then
+    export PKG_CONFIG_PATH="/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    TARGET_RID="linux-x64"
+  elif [[ "$arch" == "arm64" ]]; then
+    export PKG_CONFIG_PATH="/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    TARGET_RID="linux-arm64"
+  else
+    echo "Invalid Linux architecture: $arch"
+    exit 1
+  fi
+  export CXXFLAGS="-std=c++17 -fPIC -O3 -g -I/usr/local/include"
+  export LDFLAGS="-L/usr/local/lib"
+  TARGET_ARCH=""  # CMAKE_OSX_ARCHITECTURES is not used on Linux.
+}
+
+# Maps the architecture of the current machine onto the names accepted by
+# configure_linux_env. Used when no architecture is requested explicitly.
+host_linux_arch() {
+  local machine
+  machine="$(uname -m)"
+  case "$machine" in
+    x86_64)
+      echo "x64"
+      ;;
+    aarch64 | arm64)
+      echo "arm64"
+      ;;
+    *)
+      echo "Unsupported Linux architecture: $machine" >&2
+      exit 1
+      ;;
+  esac
+}
 
 # ------------------------------
 # Darwin-specific Configuration
@@ -71,10 +108,7 @@ check_exit() {
 # Unified Build Function
 # ------------------------------
 build_cre2() {
-  local build_dir="bin/cre2"
-  if [[ "$OS" == "Darwin" ]]; then
-    build_dir="${build_dir}/${TARGET_RID}"
-  fi
+  local build_dir="bin/cre2/${TARGET_RID}"
 
   echo "=== Build Make (RID: ${TARGET_RID}, CMake Arch: ${TARGET_ARCH}) ==="
   cmake . -B "${build_dir}" \
@@ -142,27 +176,53 @@ clean() {
   popd > /dev/null
 }
 
+# Builds the native library for the requested architecture. On Linux the
+# architecture defaults to the one of the current machine, on Darwin it is
+# selected below.
+build_all() {
+  local arch="${1:-}"
+  if [[ "$OS" == "Darwin" ]]; then
+    # Build for Intel (x64). Make sure your CI environment has the Intel Homebrew installed (usually at /usr/local).
+    # configure_darwin_env "x64"
+    # build_cre2
+
+    # Then build for Apple Silicon (arm64).
+    configure_darwin_env "arm64"
+    build_cre2
+  else
+    configure_linux_env "${arch:-$(host_linux_arch)}"
+    build_cre2
+  fi
+}
+
 # ------------------------------
 # Main Entry Point
 # ------------------------------
+# Usage: ./build.sh [Default|Build|Pack|Clean] [arch]
+#
+#   Default  Build the native library and pack the NuGet package.
+#   Build    Build the native library only.
+#   Pack     Pack the NuGet package only, from libraries already in bin/cre2.
+#   Clean    Remove the build artifacts.
+#
+# The optional second argument selects the architecture to build ("x64" or
+# "arm64") and is honoured on Linux. Splitting Build from Pack allows the
+# Linux package to be assembled from libraries built on separate machines.
 main() {
   TARGET="${1:-Default}"
+  ARCH="${2:-}"
   case "$TARGET" in
     Clean)
       clean
       ;;
+    Build)
+      build_all "$ARCH"
+      ;;
+    Pack)
+      pack_nuget
+      ;;
     *)
-      if [[ "$OS" == "Darwin" ]]; then
-        # Build for Intel (x64). Make sure your CI environment has the Intel Homebrew installed (usually at /usr/local).
-        # configure_darwin_env "x64"
-        # build_cre2
-
-        # Then build for Apple Silicon (arm64).
-        configure_darwin_env "arm64"
-        build_cre2
-      else
-        build_cre2
-      fi
+      build_all "$ARCH"
       pack_nuget
       ;;
   esac
